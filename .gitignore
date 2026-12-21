@@ -6,6 +6,9 @@
 package-lock.json
 
 .vscode/command_variables.json
+# Copied from .vscode/recommended by `npm run setup`
+.vscode/settings.json
+.vscode/tasks.json
 
 ##################################################
 ##################### client #####################

@@ -1,14 +1,8 @@
-//  @ts-check
+import prettierConfig from "@ostermann/prettier-config";
 
-/** @type {import('prettier').Config} */
+/** @type {import("prettier").Config} */
 const config = {
-  bracketSameLine: false,
-  singleQuote: false,
-  jsxSingleQuote: false,
-  printWidth: 100,
-  tabWidth: 2,
-  trailingComma: "all",
-  semi: true,
+  ...prettierConfig,
 };
 
 export default config;

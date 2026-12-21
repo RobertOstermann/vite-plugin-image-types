@@ -1,0 +1,28 @@
+name: 🔒 Security Audit
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "package.json"
+  workflow_dispatch:
+
+jobs:
+  audit:
+    name: Audit Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      # What ships to users: advisories in `dependencies` fail the check.
+      - name: Audit Dependencies
+        run: npm audit --omit=dev
+
+      # Dev-only advisories are reported but don't fail the check.
+      - name: Audit Dev Dependencies
+        run: npm audit || echo "::warning::npm audit found advisories in devDependencies"

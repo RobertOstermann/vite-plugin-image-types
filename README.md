@@ -34,20 +34,20 @@ export default defineConfig({
 
 ## Options
 
-| Name                     | Type                                          | Description                                                                              | Default                                                                                |
-| ------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `imageDir`               | `string`                                      | The relative directory (from the public directory) to search for image files.            | `""`                                                                                   |
-| `outputFile`             | `string`                                      | Path to the generated TypeScript file containing image types.                            | `"src/types/ImagePaths.ts"`                                                            |
-| `imagePathName`          | `string`                                      | The name of the generated string union type representing all image paths.                | `"ImagePath"`                                                                          |
-| `imageInformationName`   | `string`                                      | The name of the generated object type that includes file metadata (e.g., width, height). | `"ImageFile"`                                                                          |
-| `exportImageInformation` | `boolean`.                                    | Whether to export the image information type along with image paths.                     | `false`                                                                                |
-| `excludeDirs`            | `string[]`                                    | List of directories to exclude from image scanning.                                      | `[]`                                                                                   |
-| `fileExtensions`         | `string[]`                                    | Allowed image file extensions to include.                                                | `[".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".bmp", ".tiff", ".avif"]` |
-| `watchMode`              | `"vite"` \| `"chokidar"` \| `"hybrid"`        | File watching strategy: Vite’s built-in, Chokidar, or a hybrid approach.                 | `"hybrid"`                                                                             |
-| `debounceMs`             | `number`                                      | Debounce time in milliseconds for batching updates.                                      | `250`                                                                                  |
-| `eslintFormat`           | `boolean`                                     | Whether to automatically format the output file using ESLint’s auto-fix.                 | `false`                                                                                |
-| `prettierFormat`         | `boolean`                                     | Whether to format the output file with Prettier.                                         | `false`                                                                                |
-| `logLevel`               | `"none"` \| `"error"` \| `"warn"` \| `"info"` | Log verbosity level.                                                                     | `"info"`                                                                               |
+| Name                     | Type                                          | Description                                                                            | Default                                                                                |
+| ------------------------ | --------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `imageDir`               | `string`                                      | The relative directory (from the public directory) to search for image files.          | `""`                                                                                   |
+| `outputFile`             | `string`                                      | Path to the generated TypeScript file containing image types.                          | `"src/types/ImagePaths.ts"`                                                            |
+| `imagePathName`          | `string`                                      | The name of the generated string union type representing all image paths.              | `"ImagePath"`                                                                          |
+| `imageInformationName`   | `string`                                      | The name of the generated object type with each image's title, path, and aspect ratio. | `"ImageFile"`                                                                          |
+| `exportImageInformation` | `boolean`                                     | Whether to export the image information type along with image paths.                   | `false`                                                                                |
+| `excludeDirs`            | `string[]`                                    | List of directories to exclude from image scanning.                                    | `[]`                                                                                   |
+| `fileExtensions`         | `string[]`                                    | Allowed image file extensions to include.                                              | `[".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".bmp", ".tiff", ".avif"]` |
+| `watchMode`              | `"vite"` \| `"chokidar"` \| `"hybrid"`        | File watching strategy: Vite’s built-in, Chokidar, or a hybrid approach.               | `"hybrid"`                                                                             |
+| `debounceMs`             | `number`                                      | Debounce time in milliseconds for batching updates.                                    | `250`                                                                                  |
+| `eslintFormat`           | `boolean`                                     | Whether to format the output file with ESLint’s auto-fix (needs `eslint` installed).   | `false`                                                                                |
+| `prettierFormat`         | `boolean`                                     | Whether to format the output file with Prettier (needs `prettier` installed).          | `false`                                                                                |
+| `logLevel`               | `"none"` \| `"error"` \| `"warn"` \| `"info"` | Log verbosity level.                                                                   | `"info"`                                                                               |
 
 ## Example Output
 
@@ -55,7 +55,11 @@ export default defineConfig({
 // src/types/ImagePaths.ts
 export type ImagePath = "/logo.ico" | "/logo.png";
 
-export type ImageFile = { title: string; path: ImagePath | (string & {}); aspectRatio: string };
+export type ImageFile = {
+  title: string;
+  path: ImagePath | (string & {});
+  aspectRatio: string;
+};
 
 const ImageFiles: Record<ImagePath, ImageFile> = {
   "/logo.ico": {
@@ -71,6 +75,18 @@ const ImageFiles: Record<ImagePath, ImageFile> = {
 };
 
 export { ImageFiles };
+```
+
+`aspectRatio` is read from each image file. An SVG needs `width` and `height` attributes or a `viewBox` to be measured; images that can't be measured get `"1 / 1"` and a warning.
+
+## Development
+
+```bash
+npm run setup     # copy the recommended VS Code settings and tasks into .vscode
+npm test          # run the tests (Vitest)
+npm run lint      # lint with @ostermann/eslint-config (npm run format to autofix)
+npm run ts:check  # type-check src, tests and scripts
+npm run checks    # run all of the CI checks in parallel (-- --fix to autofix)
 ```
 
 ## Publishing to npm

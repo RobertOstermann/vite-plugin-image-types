@@ -1,0 +1,14 @@
+name: Setup
+description: Setup Node and install dependencies
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: .nvmrc
+
+    # package-lock.json is gitignored, so this resolves fresh (no `npm ci`, no npm cache).
+    - name: Install Dependencies
+      shell: bash
+      run: npm install --no-fund

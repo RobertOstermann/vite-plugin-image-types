@@ -1,0 +1,43 @@
+{
+  /* Editor */
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.formatOnSave": true,
+  "editor.codeActionsOnSave": ["source.fixAll.eslint"],
+  /* Explorer */
+  "explorer.fileNesting.enabled": true,
+  "explorer.fileNesting.patterns": {
+    "eslint.config.js": "prettier.config.js, .prettierignore, .editorconfig",
+    "tsconfig.json": "tsconfig.*.json",
+    "package.json": "package-lock.json, .npmrc, .nvmrc",
+    "README.md": "CHANGELOG.md, LICENSE"
+  },
+  /* Files */
+  "files.exclude": {
+    "**/.claude": false
+  },
+  "files.readonlyInclude": {
+    "dist/**": true
+  },
+  "files.trimFinalNewlines": true,
+  /* Search */
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/*.code-search": true
+  },
+  /* Other */
+  "json.format.keepLines": true,
+  "git.inputValidationSubjectLength": 500,
+  "npm.packageManager": "npm",
+  /* Extensions */
+  // ESLint
+  "eslint.format.enable": true,
+  /* File Types */
+  // JavaScript / TypeScript
+  "js/ts.tsdk.promptToUseWorkspaceVersion": true,
+  "js/ts.tsdk.path": "node_modules/typescript/lib",
+  "js/ts.format.semicolons": "insert",
+  "js/ts.preferences.includePackageJsonAutoImports": "on",
+  "js/ts.preferences.quoteStyle": "double",
+  "js/ts.updateImportsOnFileMove.enabled": "always"
+}

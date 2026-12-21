@@ -1,0 +1,30 @@
+name: 🚧 Code Quality
+
+permissions:
+  contents: read
+
+on: pull_request
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    steps:
+      # Checkout
+      - uses: actions/checkout@v7
+
+      # Setup
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: TypeScript Check
+        run: npm run ts:check
+
+      - name: ESLint Check
+        run: npm run lint
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build

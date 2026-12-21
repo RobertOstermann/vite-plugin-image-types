@@ -1,17 +1,47 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import type { FSWatcher } from "chokidar";
 import chokidar from "chokidar";
-import { ESLint } from "eslint";
+import type * as ESLintModule from "eslint";
 import { imageSizeFromFile } from "image-size/fromFile";
-import * as prettier from "prettier";
-import type { HmrContext, Plugin, ResolvedConfig, ViteDevServer } from "vite";
+import type * as PrettierModule from "prettier";
+import type { Logger, Plugin, ResolvedConfig, ViteDevServer } from "vite";
 import { z } from "zod";
+
+/** The file events Vite passes to the `watchChange` hook. */
+type WatchChangeEvent = "create" | "update" | "delete";
+
+/** How each watch event reads in the log. */
+const WATCH_EVENT_VERBS: Record<WatchChangeEvent, string> = {
+  create: "added",
+  update: "changed",
+  delete: "removed",
+};
 
 const PLUGIN_NAME = "vite-plugin-image-types";
 
 const normalizePath = (path: string) => path.replaceAll("\\", "/");
+
+/**
+ * Loads a package from the project that uses the plugin, so ESLint and Prettier
+ * are the project's own versions and read its config.
+ */
+const requireFromProject = <T>(root: string, name: string): T => {
+  const projectRequire = createRequire(path.posix.join(root, "package.json"));
+
+  try {
+    return projectRequire(name) as T;
+  } catch (error) {
+    throw new Error(
+      `Could not load "${name}" from the project. Install it to use this option.`,
+      {
+        cause: error,
+      },
+    );
+  }
+};
 
 interface ImageFile {
   path: string;
@@ -41,7 +71,7 @@ export interface Options {
   imagePathName?: string;
 
   /**
-   * The name of the generated object type that includes file metadata (e.g., width, height).
+   * The name of the generated object type with each image's title, path, and aspect ratio.
    * @default "ImageFile"
    */
   imageInformationName?: string;
@@ -78,12 +108,14 @@ export interface Options {
 
   /**
    * Whether to automatically format the output file using ESLint’s auto-fix.
+   * Uses the project's own `eslint`, which must be installed.
    * @default false
    */
   eslintFormat?: boolean;
 
   /**
    * Whether to format the output file with Prettier.
+   * Uses the project's own `prettier`, which must be installed.
    * @default false
    */
   prettierFormat?: boolean;
@@ -105,12 +137,29 @@ const OptionsSchema = z.object({
   fileExtensions: z
     .array(z.string())
     .optional()
-    .default([".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".bmp", ".tiff", ".avif"]),
-  watchMode: z.enum(["vite", "chokidar", "hybrid"]).optional().default("hybrid"),
+    .default([
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".gif",
+      ".svg",
+      ".ico",
+      ".webp",
+      ".bmp",
+      ".tiff",
+      ".avif",
+    ]),
+  watchMode: z
+    .enum(["vite", "chokidar", "hybrid"])
+    .optional()
+    .default("hybrid"),
   debounceMs: z.number().optional().default(250),
   eslintFormat: z.boolean().optional().default(false),
   prettierFormat: z.boolean().optional().default(false),
-  logLevel: z.enum(["none", "error", "warn", "info"]).optional().default("info"),
+  logLevel: z
+    .enum(["none", "error", "warn", "info"])
+    .optional()
+    .default("info"),
 });
 
 function imageTypes(options: Partial<Options> = {}): Plugin {
@@ -119,11 +168,14 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
   let isDev = false;
   let watcher: FSWatcher | null = null;
   let server: ViteDevServer | null = null;
+  let logger: Logger | null = null;
   let regenerateTimeout: NodeJS.Timeout | null = null;
 
   const result = OptionsSchema.safeParse(options);
   if (!result.success) {
-    throw new Error("❌ Invalid plugin options");
+    throw new Error(
+      `[image-types] ❌ Invalid plugin options:\n${z.prettifyError(result.error)}`,
+    );
   }
 
   const parsedOptions = result.data;
@@ -145,34 +197,44 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
 
   const log = {
     info: (message: string) => {
-      if (server && logLevel === "info") {
-        server.config.logger.info(`[image-types] ${message}`, {
+      if (logger && logLevel === "info") {
+        logger.info(`[image-types] ${message}`, {
           timestamp: true,
         });
       }
     },
     success: (message: string) => {
-      if (server && logLevel === "info") {
-        server.config.logger.info(`[image-types] ✅ ${message}`, {
+      if (logger && logLevel === "info") {
+        logger.info(`[image-types] ✅ ${message}`, {
           timestamp: true,
         });
       }
     },
     warn: (message: string) => {
-      if (server && ["info", "warn"].includes(logLevel)) {
-        server.config.logger.warn(`[image-types] ⚠️  ${message}`, {
+      if (logger && ["info", "warn"].includes(logLevel)) {
+        logger.warn(`[image-types] ⚠️  ${message}`, {
           timestamp: true,
         });
       }
     },
-    error: (message: string, error?: any) => {
-      if (server && logLevel !== "none") {
-        server.config.logger.error(`[image-types] ❌ ${message}`, {
+    error: (message: string, error?: unknown) => {
+      if (logger && logLevel !== "none") {
+        const detail = error instanceof Error ? `: ${error.message}` : "";
+        logger.error(`[image-types] ❌ ${message}${detail}`, {
           timestamp: true,
-          error,
+          error: error instanceof Error ? error : undefined,
         });
       }
     },
+  };
+
+  // Absolute image directory without a trailing slash, or null when Vite has no public directory
+  const getFullImageDir = (): string | null => {
+    if (!publicDir) return null;
+    const fullImageDir = imageDir
+      ? path.posix.join(publicDir, imageDir)
+      : publicDir;
+    return fullImageDir.replace(/\/+$/, "");
   };
 
   // Function to recursively read directories and find image files
@@ -185,21 +247,18 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
         const filePath = path.posix.join(dir, file);
         const stat = fs.statSync(filePath);
         if (stat && stat.isDirectory()) {
-          // Exclude specified directories
-          if (excludeDirs.length > 0) {
-            const excludePattern = new RegExp(`^(${excludeDirs.join("|")})$`);
-            if (!excludePattern.test(normalizePath(file))) {
-              results = results.concat(getImageFiles(filePath));
-            }
-          } else {
+          // Exclude specified directories (matched by name, like the watcher)
+          if (!excludeDirs.includes(file)) {
             results = results.concat(getImageFiles(filePath));
           }
-        } else if (fileExtensions.some((ext) => file.toLowerCase().endsWith(ext))) {
+        } else if (
+          fileExtensions.some((ext) => file.toLowerCase().endsWith(ext))
+        ) {
           results.push({ path: filePath, file: file });
         }
       });
-    } catch {
-      log.warn(`Could not read directory`);
+    } catch (error) {
+      log.warn(`Could not read directory ${dir}: ${(error as Error).message}`);
     }
 
     return results;
@@ -212,14 +271,19 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
     }
 
     regenerateTimeout = setTimeout(async () => {
-      log.info(`🔄 ${reason}, regenerating image types...`);
-      await generateTypes();
+      try {
+        log.info(`🔄 ${reason}, regenerating image types...`);
+        const changed = await generateTypes();
 
-      // Trigger HMR update if in dev mode
-      if (isDev && server) {
-        server.ws.send({
-          type: "full-reload",
-        });
+        // Reload only when the generated file actually changed
+        if (changed && isDev && server) {
+          server.ws.send({
+            type: "full-reload",
+          });
+        }
+      } catch (error) {
+        // Never let a failed regeneration become an unhandled rejection in the dev server
+        log.error("Error regenerating image types", error);
       }
     }, debounceMs);
   };
@@ -228,16 +292,16 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
   const setupWatcher = () => {
     if (!isDev || watchMode === "vite") return;
 
-    const fullImageDir = imageDir ? path.posix.join(publicDir, imageDir) : publicDir;
+    const fullImageDir = getFullImageDir();
 
-    if (!fs.existsSync(fullImageDir)) {
+    if (!fullImageDir || !fs.existsSync(fullImageDir)) {
       log.warn(`Image directory does not exist. File watcher not started.`);
       return;
     }
 
     // Create watcher for the image directory
     watcher = chokidar.watch(fullImageDir, {
-      ignored: (filePath: string) => {
+      ignored: (filePath, stats) => {
         const relativePath = path.posix.relative(fullImageDir, filePath);
         const segments = relativePath.split(path.posix.sep);
 
@@ -246,9 +310,11 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
           return true;
         }
 
-        // Only watch image files
-        if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-          return !fileExtensions.some((ext) => filePath.toLowerCase().endsWith(ext));
+        // Only watch image files (chokidar passes stats once it knows them)
+        if (stats?.isFile()) {
+          return !fileExtensions.some((ext) =>
+            filePath.toLowerCase().endsWith(ext),
+          );
         }
 
         return false;
@@ -259,8 +325,12 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
 
     watcher
       .on("add", () => debouncedRegenerate("Image file added (via chokidar)"))
-      .on("unlink", () => debouncedRegenerate("Image file removed (via chokidar)"))
-      .on("change", () => debouncedRegenerate("Image file changed (via chokidar)"))
+      .on("unlink", () =>
+        debouncedRegenerate("Image file removed (via chokidar)"),
+      )
+      .on("change", () =>
+        debouncedRegenerate("Image file changed (via chokidar)"),
+      )
       .on("error", () => log.error("File watcher error"));
 
     log.info(`⏱️  Watching for image changes`);
@@ -278,25 +348,29 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
     }
   };
 
-  // Generate the TypeScript definitions
-  const generateTypes = async (): Promise<void> => {
-    const fullImageDir = imageDir ? path.posix.join(publicDir, imageDir) : publicDir;
+  // Generate the TypeScript definitions. Resolves true when the output file was written.
+  const generateTypes = async (): Promise<boolean> => {
+    const fullImageDir = getFullImageDir();
     const fullOutputFile = path.posix.join(root, outputFile);
+
+    if (!fullImageDir) {
+      log.warn(
+        `Vite has no public directory (publicDir: false). Skipping type generation.`,
+      );
+      return false;
+    }
 
     // Ensure the image directory exists
     if (!fs.existsSync(fullImageDir)) {
       log.warn(`Image directory does not exist. Skipping type generation.`);
-      return;
+      return false;
     }
 
-    // Ensure output directory exists
-    const outputDir = path.posix.dirname(fullOutputFile);
-    if (!fs.existsSync(outputDir)) {
-      fs.mkdirSync(outputDir, { recursive: true });
-    }
-
-    let generatedCode = "";
-    const imageFiles = getImageFiles(fullImageDir);
+    let generatedCode: string;
+    // Sort so the output is the same on every filesystem
+    const imageFiles = getImageFiles(fullImageDir).sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    );
     const imageFileType = `export type ${imageInformationName} = { title: string, path: ${imagePathName} | (string & {}), aspectRatio: string}`;
 
     if (imageFiles.length === 0) {
@@ -306,15 +380,19 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
 
       if (exportImageInformation) {
         const imageFileRecord = `const ${imageInformationName}s: Record<${imagePathName}, ${imageInformationName}> = {} as const;\n\nexport { ${imageInformationName}s };\n`;
-        generatedCode = generatedCode + `\n\n${imageFileType}\n\n${imageFileRecord}`;
+        generatedCode =
+          generatedCode + `\n\n${imageFileType}\n\n${imageFileRecord}`;
       }
     } else {
       // Generate the paths
       generatedCode = `export type ${imagePathName} = ${imageFiles
         .map((file) => {
           const filePath = file.path;
-          const relativePath = path.posix.join("/", path.posix.relative(publicDir, filePath));
-          return `'${relativePath}'`;
+          const relativePath = path.posix.join(
+            "/",
+            path.posix.relative(publicDir, filePath),
+          );
+          return JSON.stringify(relativePath);
         })
         .join(" | ")}\n`;
 
@@ -322,31 +400,41 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
         const imageFileRecord = `const ${imageInformationName}s: Record<${imagePathName}, ${imageInformationName}> = {\n${(
           await Promise.all(
             imageFiles.map(async (file) => {
-              const title = file.file;
+              const title = JSON.stringify(file.file);
               const filePath = file.path;
-              const relativePath = path.posix.join("/", path.posix.relative(publicDir, filePath));
+              const relativePath = JSON.stringify(
+                path.posix.join("/", path.posix.relative(publicDir, filePath)),
+              );
+              let aspectRatio = "1 / 1";
               try {
                 const dimensions = await imageSizeFromFile(filePath);
-                return `'${relativePath}': {\ntitle: '${title}',\npath: '${relativePath}',\naspectRatio: '${dimensions.width}/${dimensions.height}'\n}`;
+                aspectRatio = `${dimensions.width} / ${dimensions.height}`;
               } catch (error) {
-                console.warn(
-                  `Warning: Could not get dimensions for ${filePath}:`,
-                  (error as Error).message,
+                log.warn(
+                  `Could not get dimensions for ${filePath}: ${(error as Error).message}`,
                 );
-                return `'${relativePath}': { title: '${title}', path: '${relativePath}', aspectRatio: '1 / 1' }`;
               }
+              return `${relativePath}: {\ntitle: ${title},\npath: ${relativePath},\naspectRatio: ${JSON.stringify(aspectRatio)}\n}`;
             }),
           )
         ).join(",\n")}\n};\n\nexport { ${imageInformationName}s };\n`;
 
-        generatedCode = generatedCode + `\n\n${imageFileType}\n\n${imageFileRecord}`;
+        generatedCode =
+          generatedCode + `\n\n${imageFileType}\n\n${imageFileRecord}`;
       }
     }
 
     try {
+      // Ensure output directory exists
+      fs.mkdirSync(path.posix.dirname(fullOutputFile), { recursive: true });
+
       let formattedCode = generatedCode;
 
       if (prettierFormat) {
+        const prettier = requireFromProject<typeof PrettierModule>(
+          root,
+          "prettier",
+        );
         const prettierConfig = await prettier.resolveConfig(fullOutputFile);
         formattedCode = await prettier.format(formattedCode, {
           parser: "typescript",
@@ -355,7 +443,11 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
       }
 
       if (eslintFormat) {
-        const eslintConfig = new ESLint({ fix: true });
+        const { ESLint } = requireFromProject<typeof ESLintModule>(
+          root,
+          "eslint",
+        );
+        const eslintConfig = new ESLint({ cwd: root, fix: true });
         const results = await eslintConfig.lintText(formattedCode, {
           filePath: fullOutputFile,
         });
@@ -363,12 +455,22 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
         formattedCode = results[0].output ?? formattedCode;
       }
 
-      // Write the formatted code to the output file
+      // Skip the write when nothing changed, so watchers and editors are not woken up
+      const existingCode = fs.existsSync(fullOutputFile)
+        ? fs.readFileSync(fullOutputFile, "utf8")
+        : null;
+      if (existingCode === formattedCode) {
+        log.info(`Types unchanged`);
+        return false;
+      }
+
       fs.writeFileSync(fullOutputFile, formattedCode);
 
       log.success(`Types generated`);
+      return true;
     } catch (error) {
       log.error("Error generating image types", error);
+      return false;
     }
   };
 
@@ -378,6 +480,7 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
       root = normalizePath(config.root);
       publicDir = config.publicDir ? normalizePath(config.publicDir) : "";
       isDev = config.command === "serve";
+      logger = config.logger;
     },
     async buildStart() {
       // Generate types on build start
@@ -388,21 +491,25 @@ function imageTypes(options: Partial<Options> = {}): Plugin {
         setupWatcher();
       }
     },
-    async handleHotUpdate({ file }: HmrContext) {
-      // Only use Vite's HMR in 'vite' or 'hybrid' mode
+    // Vite calls `watchChange` for created, changed and deleted files;
+    // `handleHotUpdate` only runs for changes, so it misses deleted images
+    async watchChange(id: string, { event }: { event: WatchChangeEvent }) {
+      // Only use Vite's watcher in 'vite' or 'hybrid' mode
       if (!isDev || watchMode === "chokidar") return;
 
-      const normalizedFile = normalizePath(file);
-      const fullImageDir = imageDir ? path.posix.join(publicDir, imageDir) : publicDir;
+      const normalizedFile = normalizePath(id);
+      const fullImageDir = getFullImageDir();
 
-      // Check if the changed file is in our image directory
-      if (normalizedFile.startsWith(fullImageDir)) {
+      // Check if the file is inside our image directory (not a sibling with a longer name)
+      if (fullImageDir && normalizedFile.startsWith(`${fullImageDir}/`)) {
         const isImageFile = fileExtensions.some((ext) =>
           normalizedFile.toLowerCase().endsWith(ext),
         );
 
         if (isImageFile) {
-          await debouncedRegenerate("Image file changed (via Vite HMR)");
+          await debouncedRegenerate(
+            `Image file ${WATCH_EVENT_VERBS[event]} (via Vite)`,
+          );
         }
       }
     },
