@@ -1,4 +1,4 @@
-import { baseConfig } from "@ostermann/eslint-config";
+import { baseConfig } from "@ostermann/config/eslint";
 import { defineConfig } from "eslint/config";
 
 export default defineConfig(

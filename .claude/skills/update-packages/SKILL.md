@@ -65,9 +65,8 @@ Sort the list into batches and show the plan to the user before installing anyth
 
 Update **families together**, at matching versions, because their packages are released and tested as a set:
 
-- `typescript`, `typescript-eslint` (check `typescript-eslint`'s `typescript` peer range before moving `typescript` a major or minor)
-- `eslint`, `@eslint/js` (released in step, so keep them on the same version), `@ostermann/eslint-config` and the plugins it lists as peers (`eslint-plugin-*`, `eslint-import-resolver-typescript`, `eslint-config-prettier`, `typescript-eslint`); on a new eslint major, check every plugin's `eslint` peer range first, `@ostermann/eslint-config` included
-- `prettier`, `@ostermann/prettier-config`, its plugins (`prettier-plugin-ignored`, `prettier-plugin-packagejson`), `eslint-plugin-prettier`, `eslint-config-prettier`
+- `typescript` (check the `typescript` peer range of `typescript-eslint`, which `@ostermann/config` brings, before moving it a major or minor)
+- `eslint`, `@eslint/js` (released in step, so keep them on the same version), `prettier` and `@ostermann/config`, which brings the ESLint and Prettier plugins; on a new eslint major, check its `eslint` peer range first
 - `vite`, `vitest` (check vitest's `vite` peer range) and `smartbundle` (it has a `vitest` peer)
 
 For each major, read what changed before installing: the package's changelog, GitHub release notes (`gh release list -R <owner>/<repo>`, `gh release view <tag> -R <owner>/<repo>`), or migration guide. Note the breaking changes that touch this repo, then `grep` for the affected APIs in `src/`, `tests/`, `eslint.config.js`, `prettier.config.js`, and `tsconfig.json`. If a major needs a large or risky migration, don't do it silently. Ask the user whether to include it, or leave it out and list it as deferred, with what it would take.
@@ -116,7 +115,7 @@ Fix failures in the code, following the repo's conventions, rather than suppress
 
 Also check for these, depending on what changed:
 
-- **Lint coverage:** `npm run lint` lints the whole repo except `scripts/` (ignored by `@ostermann/eslint-config`), including `package.json`. After an eslint or plugin major, `npm run ts:check` still covers `scripts/`.
+- **Lint coverage:** `npm run lint` lints the whole repo except `scripts/` (ignored by `@ostermann/config`), including `package.json`. After an eslint or plugin major, `npm run ts:check` still covers `scripts/`.
 - **New lint rules from a plugin update:** if `npm run format` changed many files in one mechanical way, mention it in the summary so the reviewer knows the diff is mostly autofix. If a new rule flags a lot of code the repo's style treats as fine, ask before turning it off in `eslint.config.js`.
 - **Build output:** after a `smartbundle`, `typescript`, or `dependencies` update, look at `dist/package.json` and check that `dependencies`, `peerDependencies`, and the exports still look right, since that's what `npm publish` ships.
 - **Documented versions:** if the README names a version an update made wrong (a Vite or Node version, an option's behavior), update it.

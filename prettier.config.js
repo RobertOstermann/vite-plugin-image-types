@@ -1,4 +1,4 @@
-import prettierConfig from "@ostermann/prettier-config";
+import prettierConfig from "@ostermann/config/prettier";
 
 /** @type {import("prettier").Config} */
 const config = {

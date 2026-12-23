@@ -84,7 +84,7 @@ export { ImageFiles };
 ```bash
 npm run setup     # copy the recommended VS Code settings and tasks into .vscode
 npm test          # run the tests (Vitest)
-npm run lint      # lint with @ostermann/eslint-config (npm run format to autofix)
+npm run lint      # lint with @ostermann/config (npm run format to autofix)
 npm run ts:check  # type-check src, tests and scripts
 npm run checks    # run all of the CI checks in parallel (-- --fix to autofix)
 ```
